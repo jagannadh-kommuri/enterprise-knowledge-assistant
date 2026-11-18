@@ -2,28 +2,21 @@
 
 **Ask a question. See the source.**
 
-Atlas runs on [Vercel](https://enterprise-knowledge-assistant-coral.vercel.app/) behind a workspace password. The live deployment uses extractive document search with source citations.
+Atlas is a personal project by Jagannadh Kommuri. Upload a PDF, TXT, or Markdown file, ask a question, and Atlas finds relevant passages in the documents you can access. For text-based PDFs, each citation includes the page number so you can check it yourself.
 
-A personal project by Jagannadh Kommuri. Atlas is a Python/FastAPI application with a custom responsive research interface, document ingestion, role-filtered retrieval, source-linked answers and measured usage. The same interface is used by the temporary browser-local review and by this full backend; only the API adapter and review configuration differ.
+The [live demo on Vercel](https://enterprise-knowledge-assistant-coral.vercel.app/) requires a workspace password. It answers with excerpts from your documents. The code also includes an optional Azure OpenAI integration for generated answers. Live Azure calls are still unverified.
 
-## Current state
+## How Atlas works
 
-| Component | State |
-|---|---|
-| Custom research desk, library, source panel, upload/delete dialogs | Implemented |
-| Authentication, reader/admin permissions, vector retrieval, metrics | Implemented and tested locally |
-| Persistent shared sessions and request limits | Implemented in SQL; tested across local app instances |
-| PostgreSQL deployment adapter, Vercel entrypoint/config | Deployed with Neon PostgreSQL; live PDF and TXT uploads verified |
-| Azure embedding/chat integration | Included; provider-contract tests use simulated responses; real Azure calls pending |
-| Qdrant, Chroma, LangChain, Semantic Kernel | Not implemented in this release |
-| GitHub | Public source repository; workspace sign-in required |
-| Independent cloud deployment | Vercel deployment verified in extractive mode |
+1. Atlas extracts text from an uploaded file and splits it into overlapping chunks. For PDFs, it records the original page number with each chunk.
+2. When you ask a question, FastAPI checks your role and searches only the documents you can access. The live app ranks passages using token-hash vectors, cosine similarity, and keyword overlap.
+3. Atlas returns the matching excerpts with citations. If it can’t find enough evidence, it says so.
 
-Do not describe the preview as a live AI deployment. No traffic, 500+ daily requests, SLA, or performance-improvement claims are made.
+The interface uses HTML, CSS, and JavaScript. The backend uses Python 3.12, FastAPI, and pypdf. Local development uses SQLite. The Vercel deployment uses Neon PostgreSQL for documents, sessions, rate limits, and usage metrics. PDF and TXT uploads have been verified on the live deployment.
 
-## Run the complete application locally
+## Run locally
 
-Use Python 3.12. Open a terminal in this folder:
+Use Python 3.12. Run these commands from the repository root:
 
 ```bash
 python3 -m venv .venv
@@ -32,27 +25,43 @@ python -m pip install -r requirements.txt
 python run_local.py
 ```
 
-Windows: use `python` and `.venv\Scripts\activate` for the first two commands.
+On Windows, use `python -m venv .venv` and `.\.venv\Scripts\activate` for the first two commands.
 
-Open http://127.0.0.1:8000. First run creates `.env` with random admin and reader passwords. Open that local file and sign in with `ADMIN_PASSWORD`. Do not upload or share `.env`. The server is loopback-only. Stop it with Ctrl+C.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). On first run, Atlas creates an `.env` file with separate admin and reader passwords. Sign in with `ADMIN_PASSWORD` to upload documents. Use `READER_PASSWORD` to check what a reader can access. Keep `.env` out of Git.
 
-Open **Document library → Load fictional sample library**. Ask a sample question. Click its numbered citation to open the source excerpt. Test a reader login with `READER_PASSWORD` to check the real backend boundary. The browser review's role switch is only a simulation.
+### Try it with sample documents
 
-For a reproducible interface-only preview, run `python -m http.server 8080 --directory review-preview --bind 127.0.0.1` and open http://127.0.0.1:8080. This uses local browser storage and simulated roles. Deploy the repository root, not `review-preview/`, when deploying the backend.
+Open **Document library → Load fictional sample library**, then ask one of the questions listed in the [sample document guide](sample_docs/README.md). Click a numbered citation to see the supporting excerpt. The [PDF guide](docs/PDF_CITATIONS.md) explains page numbering and what to expect from scanned files.
 
-## Connect actual AI
+### Preview just the interface
 
-In `.env`, set `AI_MODE=azure`, your Azure resource root endpoint, API key, chat deployment and embedding deployment names. Use a new `DATABASE_PATH=./data/azure.sqlite3` for local AI review, or a fresh PostgreSQL database. Restart and re-upload documents. Azure mode fails closed if configuration is missing; it never silently falls back to preview.
+```bash
+python -m http.server 8080 --directory review-preview --bind 127.0.0.1
+```
 
-`AI_MODE=preview` uses deterministic token-hash embeddings plus lexical overlap and returns source excerpts. It is not semantic search or generated AI. The UI labels the active mode.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). This preview uses browser storage and simulated roles. Use the FastAPI app to test backend permissions and PDF uploads.
+
+## Optional Azure OpenAI setup
+
+The default `AI_MODE=preview` uses extractive search and runs without an API key. To enable generated answers, add these settings to your local `.env`:
+
+| Setting | Value |
+| --- | --- |
+| `AI_MODE` | `azure` |
+| `AZURE_OPENAI_ENDPOINT` | Azure resource root URL |
+| `AZURE_OPENAI_API_KEY` | Azure API key |
+| `AZURE_OPENAI_CHAT_DEPLOYMENT` | Chat deployment name |
+| `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` | Embedding deployment name |
+
+Use a fresh database when switching search modes. For local SQLite, set `DATABASE_PATH=./data/azure.sqlite3` when `DATABASE_URL` is unset. Restart the app and upload the documents again so Atlas can index them with Azure embeddings. Atlas refuses to start in Azure mode if required settings are missing.
+
+Provider tests use simulated Azure responses. Live embedding and chat calls still need an end-to-end test.
 
 ## Deploy to Vercel
 
-Follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The package includes `server.py`, `pyproject.toml`, `vercel.json`, a PostgreSQL adapter and an initialization command. **Do not deploy with a writable local SQLite file on Vercel.** The app rejects Vercel startup without `DATABASE_URL`.
+Deploy from the repository root and configure a managed PostgreSQL database through `DATABASE_URL`. Follow the [deployment guide](docs/DEPLOYMENT.md) to initialize the database, configure environment variables, and run the acceptance checks.
 
-For a new deployment, configure managed PostgreSQL and complete the live acceptance checklist. Azure model settings are required for generated answers. The dedicated PostgreSQL integration test and live Azure calls remain unverified.
-
-## Verification
+## Run the checks
 
 ```bash
 python -m pip install -r requirements-dev.txt
@@ -61,31 +70,23 @@ node --check app/static/app.js
 node --test tests/review.test.mjs
 ```
 
-For real database verification, provide a dedicated `TEST_DATABASE_URL` and rerun pytest. The test creates and removes an isolated schema; it must not be pointed at an application database account without permission to create test schemas.
+Set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database to run the integration test. The test creates and removes an isolated schema. The dedicated PostgreSQL integration test and physical-device checks on iOS Safari and Android Chrome are still pending.
 
-## Structure
+## Repository layout
 
-- `app/main.py`: API, grounding prompt, Azure provider, retrieval and role checks
-- `app/storage.py`: SQLite/PostgreSQL bridge
-- `app/static/`: interface and HTTP API adapter; no frontend build step
-- `server.py`: Vercel ASGI entrypoint
-- `scripts/init_db.py`: deployment database initialization
-- `tests/`: API and optional real PostgreSQL tests
-- `sample_docs/`: fictional sample Markdown
-- `docs/`: deployment guide, architecture, interview notes and release evidence
+| Path | What’s there |
+| --- | --- |
+| `app/main.py` | API routes, document ingestion, retrieval, role checks, and Azure integration |
+| `app/storage.py` | SQLite and PostgreSQL adapters |
+| `app/static/` | Web interface and browser API client |
+| `server.py` | Vercel ASGI entry point |
+| `scripts/init_db.py` | Database initialization |
+| `tests/` | Backend, browser-preview, and PostgreSQL tests |
+| `sample_docs/` | Fictional documents and sample questions |
+| `docs/` | Architecture, deployment, and verification notes |
 
-## Design and scope
+## Project limits
 
-The research desk keeps questions and findings in the main column and their supporting excerpts in a side panel. Mobile layouts use an accessible navigation toggle and stack the source panel beneath the answer. Real-device iOS Safari/Android Chrome checks remain part of owner review.
+Atlas supports one shared workspace, two roles, and up to 100 documents. Sessions expire after one hour. Changing a role password invalidates existing sessions for that role. The app uses fixed one-minute rate-limit windows.
 
-This is a bounded portfolio application: one shared workspace, two role passwords, one-hour opaque sessions stored as hashes, 100 documents maximum, with text-based PDF, TXT, and Markdown support, exact vector scanning, and a versioned grounding prompt. No enterprise SSO, per-person permissions, multi-tenancy, OCR for scanned PDFs, background ingestion queue, distributed vector index, or compliance certification is claimed.
-
-Changing a workspace password invalidates existing sessions for that role. Sessions, documents, metrics and request counters persist in the deployment database. Rate limits use fixed one-minute windows, not a rolling-window global capacity guarantee. Configure TLS on PostgreSQL and your host, protect environment secrets, and use fictional content for public demonstrations.
-
-Citation-range validation does not prove factual entailment. Prompt isolation and absence of action tools reduce risk without proving prompt-injection immunity. Retrieval thresholds and chunk sizes are initial settings; evaluate relevance on representative questions before using real business material.
-
-## Test documents
-See [sample_docs/README.md](sample_docs/README.md) for upload instructions, visibility settings, questions and expected answers. See the [PDF support and test status](docs/PDF_CITATIONS.md) for the PDF-specific checks.
-
-## PDF page citations
-See [PDF support and test status](docs/PDF_CITATIONS.md). Text-based PDFs now retain physical page numbers in source cards and copied references.
+PDFs need a text layer. Scanned pages require OCR before upload. Shared role passwords suit this demo, while enterprise SSO and per-user permissions are outside its current scope. When using generated answers, open the cited excerpt to check whether it supports the answer.
